@@ -65,38 +65,27 @@ async function search() {
         let data = null;
         let lastError = null;
 
-        // 1. Try Primary API (osint-apis-hub)
-        try {
-            const res = await fetchWithTimeout(`https://osint-apis-hub.onrender.com/api/num-info?key=1MonthFree&q=91${number}`, 7000);
-            if (res.ok) {
-                const rawText = await res.text();
-                const parsed = parseJsonSafe(rawText);
-                if (parsed && (parsed.status === true || parsed.success === true)) {
-                    data = parsed;
-                } else if (parsed && (parsed.error || parsed.message)) {
-                    lastError = parsed.error || parsed.message;
-                }
-            }
-        } catch (e) {
-            console.warn('Primary API unavailable or timed out:', e);
-        }
+        // Fetch via local server proxy first (avoids CORS), then direct fallback
+        const endpoints = [
+            `/api/number?num=${number}`,
+            `https://ftosint.world/api/number?key=numberint3l&num=${number}`
+        ];
 
-        // 2. Fallback to backup fast API (ftosint.world) if primary didn't return data
-        if (!data) {
+        for (const url of endpoints) {
             try {
-                showStatus('⏳ Connecting to Darkie Zone fast node... please wait', 'loading');
-                const res2 = await fetchWithTimeout(`https://ftosint.world/api/number?key=megule&num=${number}`, 9000);
-                if (res2.ok) {
-                    const rawText2 = await res2.text();
-                    const parsed2 = parseJsonSafe(rawText2);
-                    if (parsed2 && (parsed2.status === true || parsed2.success === true)) {
-                        data = parsed2;
-                    } else if (parsed2 && (parsed2.error || parsed2.message)) {
-                        lastError = parsed2.error || parsed2.message;
+                const res = await fetchWithTimeout(url, 9000);
+                if (res.ok) {
+                    const rawText = await res.text();
+                    const parsed = parseJsonSafe(rawText);
+                    if (parsed && (parsed.status === true || parsed.success === true)) {
+                        data = parsed;
+                        break;
+                    } else if (parsed && (parsed.error || parsed.message)) {
+                        lastError = parsed.error || parsed.message;
                     }
                 }
-            } catch (e2) {
-                console.warn('Backup API error:', e2);
+            } catch (e) {
+                console.warn('API request failed for', url, e);
             }
         }
 
