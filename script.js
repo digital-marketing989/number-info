@@ -30,11 +30,11 @@ input?.addEventListener('keypress', e => {
 
 btn?.addEventListener('click', search);
 
-async function fetchWithTimeout(url, timeoutMs = 7000) {
+async function fetchWithTimeout(url, options = {}, timeoutMs = 10000) {
     const controller = new AbortController();
     const id = setTimeout(() => controller.abort(), timeoutMs);
     try {
-        const response = await fetch(url, { signal: controller.signal });
+        const response = await fetch(url, { ...options, signal: controller.signal });
         clearTimeout(id);
         return response;
     } catch (err) {
@@ -76,8 +76,12 @@ async function search() {
         let data = null;
         let lastError = null;
 
-        // Fetch strictly through same-origin serverless/backend proxy (never expose keys in browser)
-        const res = await fetchWithTimeout(`/api/number?num=${encodeURIComponent(number)}`, 10000);
+        // Fetch strictly through same-origin POST backend route (never expose keys or number in URL)
+        const res = await fetchWithTimeout('/api/number', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ num: number })
+        }, 10000);
         const rawText = await res.text();
         const parsed = parseJsonSafe(rawText);
 
@@ -187,9 +191,8 @@ async function search() {
         showStatus(`✅ ${dedupedResults.length} record${dedupedResults.length > 1 ? 's' : ''} mila!${truecallerLine}`, 'success');
         renderResults(dedupedResults, data.truecaller_name);
 
-    } catch (err) {
+    } catch {
         showStatus('❌ Network error. Please check your internet connection.', 'error');
-        console.error(err);
     } finally {
         btn.disabled = false;
     }
