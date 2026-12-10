@@ -1,7 +1,7 @@
 const http = require('http');
-const https = require('https');
 const fs = require('fs');
 const path = require('path');
+const { handleNumberLookup } = require('../api/_proxy');
 
 const ROOT_DIR = path.resolve(__dirname, '..');
 
@@ -22,7 +22,6 @@ if (fs.existsSync(envPath)) {
 }
 
 const PORT = parseInt(process.env.PORT, 10) || 8081;
-const API_BASE = process.env.API_BASE || 'https://ftosint.world/api/number?key=numberint3l';
 
 const MIME_TYPES = {
   '.html': 'text/html; charset=utf-8',
@@ -35,44 +34,26 @@ const MIME_TYPES = {
   '.ico': 'image/x-icon'
 };
 
-function proxyNumberLookup(num, res) {
-  const separator = API_BASE.includes('?') ? '&' : '?';
-  const targetUrl = `${API_BASE}${separator}num=${encodeURIComponent(num)}`;
+const SECURITY_HEADERS = {
+  'X-Content-Type-Options': 'nosniff',
+  'X-Frame-Options': 'DENY',
+  'Referrer-Policy': 'strict-origin-when-cross-origin',
+  'Permissions-Policy': 'camera=(), microphone=(), geolocation=()',
+  'Content-Security-Policy':
+    "default-src 'self'; script-src 'self'; style-src 'self' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; img-src 'self' data:; connect-src 'self'; frame-ancestors 'none'; object-src 'none'; base-uri 'self'; form-action 'self'"
+};
 
-  https.get(targetUrl, { timeout: 10000 }, (apiRes) => {
-    let body = '';
-    apiRes.on('data', (chunk) => { body += chunk; });
-    apiRes.on('end', () => {
-      res.writeHead(apiRes.statusCode || 200, {
-        'Content-Type': 'application/json; charset=utf-8',
-        'Access-Control-Allow-Origin': '*',
-        'Cache-Control': 'no-cache'
-      });
-      res.end(body);
-    });
-  }).on('error', (err) => {
-    res.writeHead(502, {
-      'Content-Type': 'application/json; charset=utf-8',
-      'Access-Control-Allow-Origin': '*'
-    });
-    res.end(JSON.stringify({ success: false, error: `Upstream API error: ${err.message}` }));
-  });
-}
-
-const server = http.createServer((req, res) => {
+const server = http.createServer(async (req, res) => {
   const reqUrl = new URL(req.url, `http://localhost:${PORT}`);
 
   if (reqUrl.pathname === '/api/number') {
-    const num = (reqUrl.searchParams.get('num') || '').trim();
-    if (!/^[6-9]\d{9}$/.test(num)) {
-      res.writeHead(400, {
-        'Content-Type': 'application/json; charset=utf-8',
-        'Access-Control-Allow-Origin': '*'
-      });
-      res.end(JSON.stringify({ success: false, error: 'Invalid 10-digit Indian mobile number.' }));
-      return;
-    }
-    proxyNumberLookup(num, res);
+    await handleNumberLookup(req, res);
+    return;
+  }
+
+  if (req.method !== 'GET' && req.method !== 'HEAD') {
+    res.writeHead(405, { 'Content-Type': 'text/plain; charset=utf-8', ...SECURITY_HEADERS });
+    res.end('405 Method Not Allowed');
     return;
   }
 
@@ -80,15 +61,28 @@ const server = http.createServer((req, res) => {
   const safePath = path.normalize(filePath).replace(/^(\.\.[/\\])+/, '');
   const fullPath = path.join(ROOT_DIR, safePath);
 
-  if (!fullPath.startsWith(ROOT_DIR) || !fs.existsSync(fullPath) || fs.statSync(fullPath).isDirectory()) {
-    res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8' });
+  // Block access to dotfiles (.env, .git, .vercel, etc.) and non-static backend directories
+  const rel = path.relative(ROOT_DIR, fullPath);
+  if (
+    !fullPath.startsWith(ROOT_DIR) ||
+    rel.split(path.sep).some(seg => seg.startsWith('.')) ||
+    rel.startsWith(`api${path.sep}`) ||
+    rel.startsWith(`number-lookup${path.sep}`) ||
+    !fs.existsSync(fullPath) ||
+    fs.statSync(fullPath).isDirectory()
+  ) {
+    res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8', ...SECURITY_HEADERS });
     res.end('404 Not Found');
     return;
   }
 
   const ext = path.extname(fullPath).toLowerCase();
   const contentType = MIME_TYPES[ext] || 'application/octet-stream';
-  res.writeHead(200, { 'Content-Type': contentType, 'Cache-Control': 'no-cache' });
+  res.writeHead(200, {
+    'Content-Type': contentType,
+    'Cache-Control': 'no-cache',
+    ...SECURITY_HEADERS
+  });
   fs.createReadStream(fullPath).pipe(res);
 });
 

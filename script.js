@@ -9,6 +9,17 @@ const resultsDiv = document.getElementById('results');
 let currentResultsData = [];
 let currentTruecallerName = null;
 
+function escapeHtml(value) {
+    if (value === null || value === undefined) return '';
+    return String(value)
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;')
+        .replace(/'/g, '&#39;')
+        .replace(/\//g, '&#x2F;');
+}
+
 input?.addEventListener('input', e => {
     e.target.value = e.target.value.replace(/\D/g, '').slice(0, 10);
 });
@@ -65,32 +76,25 @@ async function search() {
         let data = null;
         let lastError = null;
 
-        // Fetch via local server proxy first (avoids CORS), then direct fallback
-        const endpoints = [
-            `/api/number?num=${number}`,
-            `https://ftosint.world/api/number?key=numberint3l&num=${number}`
-        ];
+        // Fetch strictly through same-origin serverless/backend proxy (never expose keys in browser)
+        const res = await fetchWithTimeout(`/api/number?num=${encodeURIComponent(number)}`, 10000);
+        const rawText = await res.text();
+        const parsed = parseJsonSafe(rawText);
 
-        for (const url of endpoints) {
-            try {
-                const res = await fetchWithTimeout(url, 9000);
-                if (res.ok) {
-                    const rawText = await res.text();
-                    const parsed = parseJsonSafe(rawText);
-                    if (parsed && (parsed.status === true || parsed.success === true)) {
-                        data = parsed;
-                        break;
-                    } else if (parsed && (parsed.error || parsed.message)) {
-                        lastError = parsed.error || parsed.message;
-                    }
-                }
-            } catch (e) {
-                console.warn('API request failed for', url, e);
-            }
+        if (res.status === 429) {
+            showStatus('⏳ Too many requests. Please wait a few seconds and try again.', 'error');
+            return;
+        }
+
+        if (res.ok && parsed && (parsed.status === true || parsed.success === true)) {
+            data = parsed;
+        } else if (parsed && (parsed.error || parsed.message)) {
+            lastError = parsed.error || parsed.message;
         }
 
         if (!data) {
-            showStatus(`❌ ${lastError || 'Is number ka koi record nahi mila ya server offline hai'}`, 'error');
+            const safeErr = escapeHtml(lastError || 'Is number ka koi record nahi mila ya server offline hai');
+            showStatus(`❌ ${safeErr}`, 'error');
             return;
         }
 
@@ -179,7 +183,7 @@ async function search() {
         }
 
         const truecallerLine = data.truecaller_name
-            ? ` | 📲 Truecaller: <b>${data.truecaller_name}</b>` : '';
+            ? ` | 📲 Truecaller: <b>${escapeHtml(data.truecaller_name)}</b>` : '';
         showStatus(`✅ ${dedupedResults.length} record${dedupedResults.length > 1 ? 's' : ''} mila!${truecallerLine}`, 'success');
         renderResults(dedupedResults, data.truecaller_name);
 
@@ -208,7 +212,7 @@ function renderResults(results, truecallerName) {
     if (truecallerName) {
         const banner = document.createElement('div');
         banner.className = 'truecaller-banner';
-        banner.innerHTML = `📲 <strong>Truecaller Name:</strong> ${truecallerName}`;
+        banner.innerHTML = `📲 <strong>Truecaller Name:</strong> ${escapeHtml(truecallerName)}`;
         resultsDiv.appendChild(banner);
     }
 
@@ -220,11 +224,12 @@ function renderResults(results, truecallerName) {
             <span class="count-pulse"></span>
             <span>Total Records: <strong>${results.length}</strong></span>
         </div>
-        <button class="copy-all-btn" id="copyAllBtn" onclick="copyAllRecords()">
+        <button class="copy-all-btn" id="copyAllBtn" type="button">
             📋 Copy All Records
         </button>
     `;
     resultsDiv.appendChild(actionsBar);
+    actionsBar.querySelector('#copyAllBtn')?.addEventListener('click', copyAllRecords);
 
     results.forEach((r, i) => {
         const card = document.createElement('div');
@@ -247,7 +252,7 @@ function renderResults(results, truecallerName) {
                     <span class="card-badge">RECORD #${i + 1}</span>
                     <span class="card-chip">OSINT INTEL</span>
                 </div>
-                <button class="copy-btn" id="copyBtn${i}" onclick="copyRecord(${i})">
+                <button class="copy-btn" id="copyBtn${i}" type="button">
                     📋 Copy Record
                 </button>
             </div>
@@ -263,13 +268,14 @@ function renderResults(results, truecallerName) {
                 ${tile('🏠', 'Registered Address', addressClean, 'address full-width')}
             </div>
         `;
+        card.querySelector(`#copyBtn${i}`)?.addEventListener('click', () => copyRecord(i));
         resultsDiv.appendChild(card);
     });
 }
 
 function tile(icon, label, val, type = '') {
     const isEmpty = val === null || val === undefined || val === '';
-    const displayVal = isEmpty ? '—' : val;
+    const displayVal = isEmpty ? '—' : escapeHtml(val);
     const isFullWidth = type.includes('full-width') ? 'full-width' : '';
     const valClass = isEmpty ? 'info-value null-val' : `info-value ${type}`;
 
@@ -277,7 +283,7 @@ function tile(icon, label, val, type = '') {
     <div class="info-tile ${isFullWidth}">
         <div class="info-icon">${icon}</div>
         <div class="info-content">
-            <span class="info-label">${label}</span>
+            <span class="info-label">${escapeHtml(label)}</span>
             <span class="${valClass}">${displayVal}</span>
         </div>
     </div>`;
